@@ -1,0 +1,211 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Gold backtester</title>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+<style>
+  :root{
+    --bg:#0c0f12; --panel:#13171c; --panel2:#161b21; --border:#222a32;
+    --text:#e6eaee; --muted:#8b97a3; --green:#34d39e; --red:#f06b6b;
+    --gold:#e3b341; --blue:#5aa9e6; --white:#dfe6ec;
+    --mono:'SF Mono',ui-monospace,Menlo,Consolas,monospace;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--text);
+    font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;padding:32px 40px}
+  h1{font-size:24px;font-weight:700;margin:0 0 8px}
+  .desc{color:var(--muted);font-size:14px;max-width:560px;line-height:1.5;margin:0 0 18px}
+  .tabs{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px}
+  .tab{background:var(--panel);border:1px solid var(--border);color:var(--muted);
+    padding:6px 14px;border-radius:7px;font-size:13px;cursor:pointer}
+  .tab.active{border-color:var(--green);color:var(--green)}
+  .chips{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:24px}
+  .chip{font-family:var(--mono);font-size:11px;padding:5px 10px;border-radius:6px;
+    border:1px solid var(--border);color:var(--muted)}
+  .chip.g{border-color:var(--green);color:var(--green)}
+  .layout{display:grid;grid-template-columns:240px 1fr;gap:24px;align-items:start}
+  .params{background:var(--panel);border:1px solid var(--border);border-radius:10px;padding:18px}
+  .params h3{font-size:12px;letter-spacing:.08em;color:var(--muted);margin:0 0 16px;text-transform:uppercase}
+  .slider-row{margin-bottom:18px}
+  .slider-row label{display:flex;justify-content:space-between;font-size:13px;color:var(--muted);margin-bottom:6px}
+  .slider-row label span{color:var(--green);font-family:var(--mono)}
+  input[type=range]{width:100%;accent-color:var(--green)}
+  .run{width:100%;background:var(--green);color:#062a20;border:none;padding:10px;
+    border-radius:7px;font-weight:600;font-size:14px;cursor:pointer;margin-top:4px}
+  .run:disabled{opacity:.5;cursor:wait}
+  .thesis{margin-top:20px}
+  .thesis h4{font-size:12px;letter-spacing:.08em;color:var(--muted);text-transform:uppercase;margin:0 0 10px}
+  .thesis ul{margin:0;padding-left:16px;color:var(--muted);font-size:12px;line-height:1.6}
+  .right{display:flex;flex-direction:column;gap:20px}
+  .cards{display:grid;grid-template-columns:repeat(6,1fr);gap:12px}
+  .card{background:var(--panel);border:1px solid var(--border);border-radius:9px;padding:14px}
+  .card .k{font-size:10px;letter-spacing:.06em;color:var(--muted);text-transform:uppercase;margin-bottom:8px}
+  .card .v{font-size:18px;font-weight:600;font-family:var(--mono)}
+  .pos{color:var(--green)} .neg{color:var(--red)}
+  .panel{background:var(--panel);border:1px solid var(--border);border-radius:10px;padding:18px}
+  .panel .title{font-size:12px;letter-spacing:.06em;color:var(--muted);text-transform:uppercase;margin-bottom:12px}
+  table{width:100%;border-collapse:collapse;font-size:13px}
+  th{text-align:left;color:var(--muted);font-weight:500;padding:8px 10px;border-bottom:1px solid var(--border);font-size:12px}
+  td{padding:7px 10px;font-family:var(--mono);border-bottom:1px solid #1a2026}
+  .buy{color:var(--green)} .sell{color:var(--red)}
+  .loading{color:var(--muted);font-size:14px;padding:40px;text-align:center}
+  .err{color:var(--red);font-size:14px;padding:20px}
+  @media(max-width:900px){.layout{grid-template-columns:1fr}.cards{grid-template-columns:repeat(2,1fr)}}
+</style>
+</head>
+<body>
+  <h1>Gold backtester</h1>
+  <p class="desc">SMA crossover on COMEX gold futures (GC). Go long when the fast SMA
+    crosses above the slow SMA, flat when it crosses back — a simple trend-following rule
+    tested across gold's price history.</p>
+
+  <div class="tabs" id="tabs">
+    {% for key, p in presets.items() %}
+    <div class="tab" data-key="{{key}}" data-fast="{{p.fast}}" data-slow="{{p.slow}}">{{p.label}}</div>
+    {% endfor %}
+  </div>
+  <div class="chips">
+    <span class="chip g">Gold futures (GC)</span>
+    <span class="chip g">Source: yfinance</span>
+    <span class="chip">COMEX · 100 oz</span>
+    <span class="chip" id="rangeChip">2014 → today</span>
+  </div>
+
+  <div class="layout">
+    <div class="params">
+      <h3>Strategy parameters</h3>
+      <div class="slider-row">
+        <label>Fast SMA (days) <span id="fastV">40</span></label>
+        <input type="range" id="fast" min="5" max="100" value="40">
+      </div>
+      <div class="slider-row">
+        <label>Slow SMA (days) <span id="slowV">120</span></label>
+        <input type="range" id="slow" min="20" max="300" value="120">
+      </div>
+      <button class="run" id="runBtn">Run backtest</button>
+      <div class="thesis">
+        <h4>Thesis &amp; data</h4>
+        <ul>
+          <li>Underlying: COMEX gold futures (GC=F), daily close, 100 oz per contract.</li>
+          <li>Signal: long when fast SMA &gt; slow SMA; flat when it reverses.</li>
+          <li>Signals shifted 1 day to avoid lookahead bias.</li>
+          <li>Gold trends strongly in macro regimes (rates, USD, risk-off), which suits crossover rules.</li>
+          <li>Edit presets &amp; symbol in app.py to add silver (SI=F) or oil (CL=F).</li>
+        </ul>
+      </div>
+    </div>
+
+    <div class="right">
+      <div class="cards" id="cards"></div>
+      <div class="panel">
+        <div class="title">Gold price &amp; SMAs ($/oz)</div>
+        <canvas id="priceChart" height="120"></canvas>
+      </div>
+      <div class="panel">
+        <div class="title">Equity curve (USD)</div>
+        <canvas id="equityChart" height="100"></canvas>
+      </div>
+      <div class="panel">
+        <div class="title">Trade log</div>
+        <div id="tradeWrap"><div class="loading">Run a backtest to see trades.</div></div>
+      </div>
+    </div>
+  </div>
+
+<script>
+let priceChart, equityChart, activePreset = "gold_trend";
+const $ = id => document.getElementById(id);
+
+$("fast").oninput = e => $("fastV").textContent = e.target.value;
+$("slow").oninput = e => $("slowV").textContent = e.target.value;
+
+document.querySelectorAll(".tab").forEach(t => {
+  t.onclick = () => {
+    document.querySelectorAll(".tab").forEach(x => x.classList.remove("active"));
+    t.classList.add("active");
+    activePreset = t.dataset.key;
+    $("fast").value = t.dataset.fast; $("fastV").textContent = t.dataset.fast;
+    $("slow").value = t.dataset.slow; $("slowV").textContent = t.dataset.slow;
+    run();
+  };
+});
+document.querySelector('.tab[data-key="gold_trend"]').classList.add("active");
+
+$("runBtn").onclick = run;
+
+function fmt(n){ return "$" + Number(n).toLocaleString(undefined,{maximumFractionDigits:0}); }
+
+async function run(){
+  const fast = $("fast").value, slow = $("slow").value;
+  $("runBtn").disabled = true; $("runBtn").textContent = "Running…";
+  $("cards").innerHTML = ""; $("tradeWrap").innerHTML = '<div class="loading">Fetching gold data &amp; backtesting…</div>';
+  try{
+    const r = await fetch(`/backtest?preset=${activePreset}&fast=${fast}&slow=${slow}`);
+    const d = await r.json();
+    if(d.error){ throw new Error(d.error); }
+    renderCards(d.stats); renderCharts(d.chart); renderTrades(d.trades);
+  }catch(e){
+    $("tradeWrap").innerHTML = `<div class="err">${e.message}</div>`;
+  }finally{
+    $("runBtn").disabled = false; $("runBtn").textContent = "Run backtest";
+  }
+}
+
+function renderCards(s){
+  const rc = v => v>=0 ? "pos":"neg";
+  $("cards").innerHTML = `
+    <div class="card"><div class="k">Total return</div><div class="v ${rc(s.totalReturn)}">${s.totalReturn>=0?'+':''}${s.totalReturn}%</div></div>
+    <div class="card"><div class="k">Sharpe (ann.)</div><div class="v">${s.sharpe}</div></div>
+    <div class="card"><div class="k">Max drawdown</div><div class="v neg">${s.maxDrawdown}%</div></div>
+    <div class="card"><div class="k">Trades / win %</div><div class="v">${s.trades} / ${s.winPct}%</div></div>
+    <div class="card"><div class="k">Final equity</div><div class="v">${fmt(s.finalEquity)}</div></div>
+    <div class="card"><div class="k">Price range</div><div class="v" style="font-size:13px">${s.priceRange}<br>$/oz</div></div>`;
+}
+
+function renderCharts(c){
+  const gridColor = "#1a2026", tick = {color:"#8b97a3",maxTicksLimit:12,font:{size:10}};
+  if(priceChart) priceChart.destroy();
+  if(equityChart) equityChart.destroy();
+
+  priceChart = new Chart($("priceChart"), {
+    type:"line",
+    data:{labels:c.dates, datasets:[
+      {label:"Gold ($/oz)",data:c.price,borderColor:"#dfe6ec",borderWidth:1,pointRadius:0,tension:.1},
+      {label:"Fast SMA",data:c.smaFast,borderColor:"#34d39e",borderWidth:1.3,pointRadius:0,tension:.1},
+      {label:"Slow SMA",data:c.smaSlow,borderColor:"#e3b341",borderWidth:1.3,pointRadius:0,tension:.1},
+    ]},
+    options:{responsive:true,interaction:{mode:"index",intersect:false},
+      plugins:{legend:{labels:{color:"#8b97a3",usePointStyle:true,font:{size:11}}}},
+      scales:{x:{grid:{color:gridColor},ticks:tick},y:{grid:{color:gridColor},ticks:{color:"#8b97a3",font:{size:10}}}}}
+  });
+
+  equityChart = new Chart($("equityChart"), {
+    type:"line",
+    data:{labels:c.dates, datasets:[
+      {label:"Equity",data:c.equity,borderColor:"#34d39e",backgroundColor:"rgba(52,211,158,.08)",
+       borderWidth:1.3,pointRadius:0,fill:true,tension:.1}]},
+    options:{responsive:true,interaction:{mode:"index",intersect:false},
+      plugins:{legend:{display:false}},
+      scales:{x:{grid:{color:gridColor},ticks:tick},y:{grid:{color:gridColor},ticks:{color:"#8b97a3",font:{size:10}}}}}
+  });
+}
+
+function renderTrades(trades){
+  if(!trades.length){ $("tradeWrap").innerHTML='<div class="loading">No trades.</div>'; return; }
+  let rows = trades.map(t=>`<tr>
+    <td>${t.date}</td>
+    <td class="${t.side==='BUY'?'buy':'sell'}">${t.side}</td>
+    <td>$${t.level}</td>
+    <td class="${t.pnl>0?'buy':(t.pnl<0?'sell':'')}">${t.pnl===null?'—':'$'+t.pnl.toLocaleString()}</td>
+    <td style="color:#8b97a3">${t.reason}</td></tr>`).join("");
+  $("tradeWrap").innerHTML = `<table><thead><tr>
+    <th>Date</th><th>Side</th><th>Level</th><th>PnL</th><th>Reason</th></tr></thead><tbody>${rows}</tbody></table>`;
+}
+
+// initial run on load
+run();
+</script>
+</body>
+</html>
